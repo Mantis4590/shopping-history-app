@@ -3,6 +3,8 @@
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Models\Purchase;
+use App\Models\Store;
+use App\Models\Category;
 
 /*
 |--------------------------------------------------------------------------
@@ -19,16 +21,17 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
     return $request->user();
 });
 
-Route::get('/purchases', function() {
+Route::get('/purchases', function () {
     return response()->json(
-        Purchase::orderBy('date', 'desc')
+        Purchase::with('storeInfo')
+            ->orderBy('date', 'desc')
             ->orderBy('id', 'desc')
             ->get()
     );
 });
 
 Route::get('/purchases/{id}', function ($id) {
-    $purchase = Purchase::find($id);
+    $purchase = Purchase::with('storeInfo')->find($id);
 
     if (!$purchase) {
         return response()->json([
@@ -39,37 +42,43 @@ Route::get('/purchases/{id}', function ($id) {
     return response()->json($purchase);
 });
 
-
+// 購入履歴の新規登録
 Route::post('/purchases', function (Request $request) {
     $validated = $request->validate([
         'date' => 'required|date',
-        'store' => 'required|string|max:255',
-        'amount' => 'required|integer|min:0',
+        'store_id' => 'required|integer|exists:stores,id',
+        'amount' => 'required|integer|min:0|max:4294967295',
     ]);
 
     $purchase = Purchase::create($validated);
 
-    return response()->json($purchase, 201);
+    return response()->json(
+        $purchase->load('storeInfo'),
+        201
+    );
 });
 
+// 購入履歴の更新
 Route::put('/purchases/{id}', function (Request $request, $id) {
     $purchase = Purchase::find($id);
 
     if (!$purchase) {
         return response()->json([
-            'message' => '購入履歴が見つかりません',
+            'message' => '購入履歴が見つかりません'
         ], 404);
     }
 
     $validated = $request->validate([
         'date' => 'required|date',
-        'store' => 'required|string|max:255',
-        'amount' => 'required|integer|min:0',
+        'store_id' => 'required|integer|exists:stores,id',
+        'amount' => 'required|integer|min:0|max:4294967295',
     ]);
 
     $purchase->update($validated);
 
-    return response()->json($purchase);
+    return response()->json(
+        $purchase->load('storeInfo')
+    );
 });
 
 Route::delete('/purchases/{id}', function ($id) {
@@ -82,6 +91,155 @@ Route::delete('/purchases/{id}', function ($id) {
     }
 
     $purchase->delete();
+
+    return response()->noContent();
+});
+
+// 店舗一覧の取得
+Route::get('/stores', function () {
+    return response()->json(
+        Store::orderBy('name')->get()
+    );
+});
+
+// 店舗の新規登録
+Route::post('/stores', function (Request $request) {
+    $validated = $request->validate([
+        'name' => 'required|string|max:255',
+    ]);
+
+    $store = Store::create($validated);
+
+    return response()->json($store, 201);
+});
+
+// 店舗詳細の取得
+Route::get('/stores/{id}', function ($id) {
+    $store = Store::find($id);
+
+    if (!$store) {
+        return response()->json([
+            'message' => '店舗情報が見つかりません'
+        ], 404);
+    }
+
+    return response()->json($store);
+});
+
+// 店舗情報の更新
+Route::put('/stores/{id}', function (Request $request, $id) {
+    $store = Store::find($id);
+
+    if (!$store) {
+        return response()->json([
+            'message' => '店舗情報が見つかりません'
+        ], 404);
+    }
+
+    $validated = $request->validate([
+        'name' => 'required|string|max:255',
+    ]);
+
+    $store->update($validated);
+
+    return response()->json($store);
+});
+
+// 店舗情報の削除
+
+Route::delete('/stores/{id}', function ($id) {
+    $store = Store::find($id);
+
+    if (!$store) {
+        return response()->json([
+            'message' => '店舗情報が見つかりません'
+        ], 404);
+    }
+
+    if ($store->purchases()->exists()) {
+        return response()->json([
+            'message' => '購入履歴で使用されている店舗は削除できません'
+        ], 409);
+    }
+
+    try {
+        $store->delete();
+    } catch (\Illuminate\Database\QueryException $e) {
+        if (($e->errorInfo[1] ?? null) == 1451) {
+            return response()->json([
+                'message' => '購入履歴で使用されている店舗は削除できません'
+            ], 409);
+        }
+
+        throw $e;
+    }
+
+    return response()->noContent();
+});
+
+// カテゴリー一覧の取得
+Route::get('/categories', function () {
+    return response()->json(
+        Category::orderBy('name')
+            ->orderBy('id')
+            ->get()
+    );
+});
+
+// カテゴリー詳細の取得
+Route::get('/categories/{id}', function ($id) {
+    $category = Category::find($id);
+
+    if (!$category) {
+        return response()->json([
+            'message' => 'カテゴリーが見つかりません'
+        ], 404);
+    }
+
+    return response()->json($category);
+});
+
+// カテゴリーの新規登録
+Route::post('/categories', function (Request $request) {
+    $validated = $request->validate([
+        'name' => 'required|string|max:255',
+    ]);
+
+    $category = Category::create($validated);
+
+    return response()->json($category, 201);
+});
+
+// カテゴリーの更新
+Route::put('/categories/{id}', function (Request $request, $id) {
+    $category = Category::find($id);
+
+    if (!$category) {
+        return response()->json([
+            'message' => 'カテゴリーが見つかりません'
+        ], 404);
+    }
+
+    $validated = $request->validate([
+        'name' => 'required|string|max:255',
+    ]);
+
+    $category->update($validated);
+
+    return response()->json($category);
+});
+
+// カテゴリーの削除
+Route::delete('/categories/{id}', function ($id) {
+    $category = Category::find($id);
+
+    if (!$category) {
+        return response()->json([
+            'message' => 'カテゴリーが見つかりません'
+        ], 404);
+    }
+
+    $category->delete();
 
     return response()->noContent();
 });

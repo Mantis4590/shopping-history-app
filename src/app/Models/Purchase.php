@@ -11,7 +11,12 @@ class Purchase extends Model
 
     protected $fillable = [
         'date',
-        'store',
+        'store_id',
         'amount',
     ];
+
+    public function storeInfo()
+    {
+        return $this->belongsTo(Store::class, 'store_id');
+    }
 }
