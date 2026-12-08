@@ -12,4 +12,10 @@ class Category extends Model
     protected $fillable = [
         'name',
     ];
+
+    // カテゴリーに所属する商品を取得
+    public function products()
+    {
+        return $this->hasMany(Product::class, 'category_id');
+    }
 }

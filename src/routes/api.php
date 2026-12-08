@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Models\Purchase;
 use App\Models\Store;
 use App\Models\Category;
+use App\Models\Product;
 
 /*
 |--------------------------------------------------------------------------
@@ -233,13 +234,108 @@ Route::put('/categories/{id}', function (Request $request, $id) {
 Route::delete('/categories/{id}', function ($id) {
     $category = Category::find($id);
 
+    // カテゴリーが存在しない場合
     if (!$category) {
         return response()->json([
-            'message' => 'カテゴリーが見つかりません'
+            'message' => 'カテゴリーが見つかりません',
         ], 404);
     }
 
-    $category->delete();
+    // 商品で使用されている場合
+    if ($category->products()->exists()) {
+        return response()->json([
+            'message' => '商品で使用されているカテゴリーは削除できません。',
+        ], 409);
+    }
+
+    // カテゴリーの削除
+    try {
+        $category->delete();
+    } catch (\Illuminate\Database\QueryException $e) {
+        // 外部キー制約による削除エラー
+        if (($e->errorInfo[1] ?? null) == 1451) {
+            return response()->json([
+                'message' => '商品で使用されているカテゴリーは削除できません。',
+            ], 409);
+        }
+
+        throw $e;
+    }
+
+    return response()->noContent();
+});
+
+// 商品一覧の取得
+Route::get('/products', function () {
+    $products = Product::with('category')
+        ->orderBy('name')
+        ->orderBy('id')
+        ->get();
+
+    return response()->json($products);
+});
+
+// 商品詳細の取得
+Route::get('/products/{id}', function ($id) {
+    $product = Product::with('category')->find($id);
+
+    if (!$product) {
+        return response()->json([
+            'message' => '商品が見つかりません',
+        ], 404);
+    }
+
+    return response()->json($product);
+});
+
+// 商品の新規登録
+Route::post('/products', function (Request $request) {
+    $validated = $request->validate([
+        'name' => 'required|string|max:255',
+        'category_id' => 'required|integer|exists:categories,id',
+    ]);
+
+    $product = Product::create($validated);
+
+    return response()->json(
+        $product->load('category'),
+        201
+    );
+});
+
+// 商品情報の更新
+Route::put('/products/{id}', function (Request $request, $id) {
+    $product = Product::find($id);
+
+    if (!$product) {
+        return response()->json([
+            'message' => '商品が見つかりません',
+        ], 404);
+    }
+
+    $validated = $request->validate([
+        'name' => 'required|string|max:255',
+        'category_id' => 'required|integer|exists:categories,id',
+    ]);
+
+    $product->update($validated);
+
+    return response()->json(
+        $product->load('category')
+    );
+});
+
+// 商品の削除
+Route::delete('/products/{id}', function ($id) {
+    $product = Product::find($id);
+
+    if (!$product) {
+        return response()->json([
+            'message' => '商品が見つかりません',
+        ], 404);
+    }
+
+    $product->delete();
 
     return response()->noContent();
 });
