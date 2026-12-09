@@ -6,6 +6,7 @@ use App\Models\Purchase;
 use App\Models\Store;
 use App\Models\Category;
 use App\Models\Product;
+use Illuminate\Support\Facades\DB;
 
 /*
 |--------------------------------------------------------------------------
@@ -23,16 +24,17 @@ Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
 });
 
 Route::get('/purchases', function () {
-    return response()->json(
-        Purchase::with('storeInfo')
-            ->orderBy('date', 'desc')
-            ->orderBy('id', 'desc')
-            ->get()
-    );
+    $purchases = Purchase::with(['storeInfo', 'items.product'])
+        ->orderBy('date', 'desc')
+        ->orderBy('id', 'desc')
+        ->get();
+
+    return response()->json($purchases);
 });
 
 Route::get('/purchases/{id}', function ($id) {
-    $purchase = Purchase::with('storeInfo')->find($id);
+    $purchase = Purchase::with(['storeInfo', 'items.product'])
+        ->find($id);
 
     if (!$purchase) {
         return response()->json([
@@ -48,13 +50,45 @@ Route::post('/purchases', function (Request $request) {
     $validated = $request->validate([
         'date' => 'required|date',
         'store_id' => 'required|integer|exists:stores,id',
-        'amount' => 'required|integer|min:0|max:4294967295',
+        'items' => 'required|array|min:1',
+        'items.*.product_id' => 'required|integer|exists:products,id',
+        'items.*.quantity' => 'required|integer|min:1|max:4294967295',
+        'items.*.unit_price' => 'required|integer|min:0|max:4294967295',
     ]);
 
-    $purchase = Purchase::create($validated);
+    // 合計金額を計算
+    $amount = 0;
+
+    foreach ($validated['items'] as $item) {
+        $subtotal = $item['quantity'] * $item['unit_price'];
+
+        if ($subtotal > 4294967295 - $amount) {
+            return response()->json([
+                'message' => '合計金額が上限を超えています。',
+                'errors' => [
+                    'items' => ['合計金額が上限を超えています。'],
+                ],
+            ], 422);
+        }
+
+        $amount += $subtotal;
+    }
+
+    // 購入履歴と購入明細をまとめて登録
+    $purchase = DB::transaction(function () use ($validated, $amount) {
+        $purchase = Purchase::create([
+            'date' => $validated['date'],
+            'store_id' => $validated['store_id'],
+            'amount' => $amount,
+        ]);
+
+        $purchase->items()->createMany($validated['items']);
+
+        return $purchase;
+    });
 
     return response()->json(
-        $purchase->load('storeInfo'),
+        $purchase->load(['storeInfo', 'items.product']),
         201
     );
 });
@@ -65,22 +99,57 @@ Route::put('/purchases/{id}', function (Request $request, $id) {
 
     if (!$purchase) {
         return response()->json([
-            'message' => '購入履歴が見つかりません'
+            'message' => '購入履歴が見つかりません',
         ], 404);
     }
 
     $validated = $request->validate([
         'date' => 'required|date',
         'store_id' => 'required|integer|exists:stores,id',
-        'amount' => 'required|integer|min:0|max:4294967295',
+        'items' => 'required|array|min:1',
+        'items.*.product_id' => 'required|integer|exists:products,id',
+        'items.*.quantity' => 'required|integer|min:1|max:4294967295',
+        'items.*.unit_price' => 'required|integer|min:0|max:4294967295',
     ]);
 
-    $purchase->update($validated);
+    // 合計金額を再計算
+    $amount = 0;
+
+    foreach ($validated['items'] as $item) {
+        $subtotal = $item['quantity'] * $item['unit_price'];
+
+        if ($subtotal > 4294967295 - $amount) {
+            return response()->json([
+                'message' => '合計金額が上限を超えています。',
+                'errors' => [
+                    'items' => ['合計金額が上限を超えています。'],
+                ],
+            ], 422);
+        }
+
+        $amount += $subtotal;
+    }
+
+    // 購入履歴と購入明細をまとめて更新
+    DB::transaction(function () use ($purchase, $validated, $amount) {
+        $purchase->update([
+            'date' => $validated['date'],
+            'store_id' => $validated['store_id'],
+            'amount' => $amount,
+        ]);
+
+        // 既存の購入明細を削除
+        $purchase->items()->delete();
+
+        // 編集後の購入明細を登録
+        $purchase->items()->createMany($validated['items']);
+    });
 
     return response()->json(
-        $purchase->load('storeInfo')
+        $purchase->load(['storeInfo', 'items.product'])
     );
 });
+
 
 Route::delete('/purchases/{id}', function ($id) {
     $purchase = Purchase::find($id);
@@ -147,7 +216,6 @@ Route::put('/stores/{id}', function (Request $request, $id) {
 });
 
 // 店舗情報の削除
-
 Route::delete('/stores/{id}', function ($id) {
     $store = Store::find($id);
 
@@ -335,7 +403,24 @@ Route::delete('/products/{id}', function ($id) {
         ], 404);
     }
 
-    $product->delete();
+    // 購入履歴で使用されている場合は削除しない
+    if ($product->purchaseItems()->exists()) {
+        return response()->json([
+            'message' => '購入履歴で使用されている商品は削除できません。',
+        ], 409);
+    }
+
+    try {
+        $product->delete();
+    } catch (\Illuminate\Database\QueryException $e) {
+        if (($e->errorInfo[1] ?? null) == 1451) {
+            return response()->json([
+                'message' => '購入履歴で使用されている商品は削除できません。',
+            ], 409);
+        }
+
+        throw $e;
+    }
 
     return response()->noContent();
 });

@@ -14,9 +14,15 @@ class Product extends Model
         'category_id',
     ];
 
-    // 商品が所属するカテゴリーを取得
+    // カテゴリーとの関連付け
     public function category()
     {
         return $this->belongsTo(Category::class, 'category_id');
+    }
+
+    // 購入明細との関連付け
+    public function purchaseItems()
+    {
+        return $this->hasMany(PurchaseItem::class, 'product_id');
     }
 }
