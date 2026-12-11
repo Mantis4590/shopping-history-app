@@ -356,6 +356,36 @@ Route::get('/products/{id}', function ($id) {
     return response()->json($product);
 });
 
+Route::get('/products/{id}/purchases', function ($id) {
+    $product = Product::with('category')->find($id);
+
+    if (!$product) {
+        return response()->json([
+            'message' => '商品が見つかりません。',
+        ], 404);
+    }
+
+    $purchaseItems = $product->purchaseItems()
+        ->with('purchase.storeInfo')
+        ->join(
+            'purchases',
+            'purchase_items.purchase_id',
+            '=',
+            'purchases.id'
+        )
+        ->select('purchase_items.*')
+        ->orderByDesc('purchases.date')
+        ->orderByDesc('purchases.id')
+        ->orderByDesc('purchase_items.id')
+        ->get();
+
+    return response()->json([
+        'product' => $product,
+        'purchase_items' => $purchaseItems,
+    ]);
+});
+
+
 // 商品の新規登録
 Route::post('/products', function (Request $request) {
     $validated = $request->validate([
